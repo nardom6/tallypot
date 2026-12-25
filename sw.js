@@ -1,5 +1,5 @@
 // Each release is stored as one complete set, then swapped in whole, so old and new files never mix. VERSION is written by tools/build_data.py.
-const VERSION = "f5889f25401b", CACHE = "tallypot-" + VERSION;
+const VERSION = "99e4da8ed904", CACHE = "tallypot-" + VERSION;
 const FILES = ["./", "index.html", "manifest.webmanifest", "css/app.css", "js/boot.js", "js/app.js", "js/store.js", "js/engine.js", "js/importer.js", "js/art.js", "js/ui.js", "data/catalog.json", "fonts/bricolage.woff2", "fonts/figtree.woff2", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png"];
 /** One file, whole, with a time limit and retries, so a stalled connection can't leave the offline copy half made. */
 async function get(file, tries = 4) {
