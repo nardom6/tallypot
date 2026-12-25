@@ -166,7 +166,7 @@ const clock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Mat
 const timerRows = () => [N && timers.length > 0 && !N.canNotify() && html`<p class="hint">Notifications are off for Tallypot, so timers only ring while it's open.</p>`, ...timers.map(t => html`<div class="timer ${t.rang ? "up" : ""}"><b class="num" data-t="${t.id}">${t.rang ? "0:00" : clock(t.end - Date.now())}</b><span class="grow">${t.label}${t.rang ? ": time's up" : ""}</span><button class="icon" style="color:inherit" data-act="tstop" data-id="${t.id}" aria-label="${t.rang ? "Dismiss" : "Cancel"} timer for ${t.label}">${icon("close")}</button></div>`)];
 /** In the app the phone rings a timer even when Tallypot is closed, so its timers are kept and can still be cancelled after a restart. */
 function keepTimers() { if (N) try { localStorage.setItem(TIMERS, JSON.stringify(timers)); } catch { /* storage full: they still ring */ } }
-function dropTimers(gone) { const out = timers.filter(gone); timers = timers.filter(t => !out.includes(t)); if (N) out.forEach(t => N.clearTimer(t.id)); keepTimers(); }
+function dropTimers(gone) { const out = timers.filter(gone); timers = timers.filter(t => !out.includes(t)); if (out.some(t => t.rang)) $("#alarm").textContent = $("#live").textContent = ""; if (N) out.forEach(t => N.clearTimer(t.id)); keepTimers(); }
 function loadTimers() {
   if (!N) return;
   try { const kept = JSON.parse(localStorage.getItem(TIMERS)); timers = Array.isArray(kept) ? kept.filter(t => t && typeof t.id === "string" && Number.isFinite(t.end) && typeof t.label === "string" && typeof t.name === "string") : []; } catch { timers = []; }
