@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same colours as css/app.css: rim, bg, surface, ink. -->
+<resources>
+    <color name="brand">#1D3FBB</color>
+    <color name="page">#E8EEF6</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#12203A</color>
+</resources>
