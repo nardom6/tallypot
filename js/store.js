@@ -1,5 +1,9 @@
 // State: one flat map of key -> {v, t}, saved on this device and, if the user joins a household, synced per key.
 const SAVE = "tallypot.v1", HOUSE = "tallypot.household";
+/** The phone's own abilities when running as the Android app (see SPEC.md), null in a browser. */
+export const native = window.TallypotAndroid || null;
+/** A time limit for fetch. Older browsers lack it and simply wait. */
+export const limit = ms => AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined;
 const listeners = new Set();
 const str = (v, n = 80) => typeof v === "string" && v.length > 0 && v.length <= n, num = (v, a, b) => typeof v === "number" && v >= a && v <= b, int = (v, a, b) => num(v, a, b) && Number.isInteger(v), strs = v => Array.isArray(v) && v.length <= 300 && v.every(x => str(x)), only = (v, k) => v && typeof v === "object" && !Array.isArray(v);
 const PREF = { store: v => str(v), diet: v => str(v), units: v => ["metric", "cups", "oz"].includes(v), budget: v => num(v, 0, 1e5), kcal: v => num(v, 0, 1e4), protein: v => num(v, 0, 1e3), people: v => int(v, 1, 10), weekStart: v => int(v, 0, 6), cookDays: v => Array.isArray(v) && v.length > 0 && v.length <= 7 && v.every(x => int(x, 0, 6)), ready: v => v === true };
@@ -73,11 +77,12 @@ export function wipe() { localStorage.removeItem(SAVE); localStorage.removeItem(
 // ---- server ----
 export const server = { ok: false, photo: false };
 export async function api(path, opts = {}) {
+  if (native) throw Object.assign(new Error("This app doesn't use a Tallypot server."), { status: 0 });
   let res;
   try {
     res = await fetch("api/" + path, { method: opts.method || (opts.body ? "POST" : "GET"), cache: "no-store",
       headers: { ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(house ? { Authorization: "Bearer " + house.token } : {}) },
-      body: opts.body ? JSON.stringify(opts.body) : undefined, signal: AbortSignal.timeout(opts.timeout || 15000) });
+      body: opts.body ? JSON.stringify(opts.body) : undefined, signal: limit(opts.timeout || 15000) });
   } catch { throw Object.assign(new Error("Can't reach the Tallypot server. Check your connection and try again."), { status: 0 }); }
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) throw Object.assign(new Error(data?.error || "The server gave an unexpected answer."), { status: res.status });

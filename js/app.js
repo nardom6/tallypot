@@ -4,7 +4,7 @@ import * as S from "./store.js";
 import { dish } from "./art.js";
 import { html, raw, icon, $, toast, staleToast, sheet, drawSheet, sheetOpen, closeSheet, popped, keepFocus } from "./ui.js";
 
-const app = $("#app"), nav = $("#nav");
+const N = S.native, app = $("#app"), nav = $("#nav");
 let base, cat, view = {}, seed = (Date.now() ^ (Math.random() * 1e9)) >>> 0;
 const rng = () => E.makeRng(seed = (seed * 16807 + 11) >>> 0);
 const art = r => raw(dish(r));
@@ -152,7 +152,8 @@ function brandNotes(r, P) {
 }
 
 // ---- cook mode ----
-let timers = [], tid = 0, wake = null, audio = null;
+const TIMERS = "tallypot.timers";
+let timers = [], wake = null, audio = null;
 function cookScreen() {
   const r = recipe(view.arg); if (!r) return html`<a class="btn" href="#/recipes">All recipes</a>`;
   const n = +view.arg3 || S.pref("people"), i = Math.min(view.i || 0, r.steps.length), s = r.steps[i], last = i === r.steps.length;
@@ -162,14 +163,30 @@ function cookScreen() {
     <div class="foot"><button class="btn" data-act="cstep" data-v="-1" data-k="cb" ${raw(i ? "" : "disabled")}>Back</button>${last ? html`<button class="btn go" data-act="cooked" data-d="${view.arg2}" data-k="cn">Finish</button>` : html`<button class="btn go" data-act="cstep" data-v="1" data-k="cn">${i === r.steps.length - 1 ? "Done" : "Next step"}</button>`}</div></div>`;
 }
 const clock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
-const timerRows = () => timers.map(t => html`<div class="timer ${t.rang ? "up" : ""}"><b class="num" data-t="${t.id}">${t.rang ? "0:00" : clock(t.end - Date.now())}</b><span class="grow">${t.label}${t.rang ? ": time's up" : ""}</span><button class="icon" style="color:inherit" data-act="tstop" data-id="${t.id}" aria-label="${t.rang ? "Dismiss" : "Cancel"} timer for ${t.label}">${icon("close")}</button></div>`);
-function beep() { if (!audio) return; for (let i = 0; i < 6; i++) { const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + i * .45; o.frequency.value = i % 2 ? 880 : 660; g.gain.setValueAtTime(.25, at); g.gain.exponentialRampToValueAtTime(.001, at + .4); o.connect(g).connect(audio.destination); o.start(at); o.stop(at + .42); } }
+const timerRows = () => [N && timers.length > 0 && !N.canNotify() && html`<p class="hint">Notifications are off for Tallypot, so timers only ring while it's open.</p>`, ...timers.map(t => html`<div class="timer ${t.rang ? "up" : ""}"><b class="num" data-t="${t.id}">${t.rang ? "0:00" : clock(t.end - Date.now())}</b><span class="grow">${t.label}${t.rang ? ": time's up" : ""}</span><button class="icon" style="color:inherit" data-act="tstop" data-id="${t.id}" aria-label="${t.rang ? "Dismiss" : "Cancel"} timer for ${t.label}">${icon("close")}</button></div>`)];
+/** In the app the phone rings a timer even when Tallypot is closed, so its timers are kept and can still be cancelled after a restart. */
+function keepTimers() { if (N) try { localStorage.setItem(TIMERS, JSON.stringify(timers)); } catch { /* storage full: they still ring */ } }
+function dropTimers(gone) { const out = timers.filter(gone); timers = timers.filter(t => !out.includes(t)); if (N) out.forEach(t => N.clearTimer(t.id)); keepTimers(); }
+function loadTimers() {
+  if (!N) return;
+  try { const kept = JSON.parse(localStorage.getItem(TIMERS)); timers = Array.isArray(kept) ? kept.filter(t => t && typeof t.id === "string" && Number.isFinite(t.end) && typeof t.label === "string" && typeof t.name === "string") : []; } catch { timers = []; }
+  dropTimers(t => t.end < Date.now() - 3600000);
+  // A restart or a force stop makes Android forget its alarms, so set them again; the same id never rings twice.
+  if (N.canNotify()) for (const t of timers) if (!t.rang && t.end > Date.now()) ringAt(t);
+}
+const ringAt = t => N?.setTimer(t.id, t.end, `${t.name}, ${t.label.toLowerCase()}`);
+/** The phone's alarm makes the noise when it's allowed to; otherwise the page does. */
+const phoneRings = () => !!N && N.canNotify();
+let rings = phoneRings();
+function beep() { try { audio ||= new AudioContext(); audio.resume(); } catch { return; } for (let i = 0; i < 6; i++) { const o = audio.createOscillator(), g = audio.createGain(), at = audio.currentTime + i * .45; o.frequency.value = i % 2 ? 880 : 660; g.gain.setValueAtTime(.25, at); g.gain.exponentialRampToValueAtTime(.001, at + .4); o.connect(g).connect(audio.destination); o.start(at); o.stop(at + .42); } }
 setInterval(() => {
   let rang = false;
-  for (const t of timers) { if (!t.rang && Date.now() >= t.end) { t.rang = rang = true; beep(); navigator.vibrate?.([400, 200, 400, 200, 400]); $("#alarm").textContent = `${t.label}: time's up`; if (view.name !== "cook") toast(`${t.name}, ${t.label.toLowerCase()}: time's up`, "Stop", () => { timers = timers.filter(x => x !== t); }); } const el = document.querySelector(`[data-t="${t.id}"]`); if (el && !t.rang) el.textContent = clock(t.end - Date.now()); }
+  for (const t of timers) { if (!t.rang && Date.now() >= t.end) { t.rang = rang = true; if (!phoneRings()) { beep(); navigator.vibrate?.([400, 200, 400, 200, 400]); } $("#alarm").textContent = `${t.label}: time's up`; if (view.name !== "cook") toast(`${t.name}, ${t.label.toLowerCase()}: time's up`, "Stop", () => dropTimers(x => x === t)); } const el = document.querySelector(`[data-t="${t.id}"]`); if (el && !t.rang) el.textContent = clock(t.end - Date.now()); }
+  if (rang) keepTimers();
+  if (N && timers.length && rings !== phoneRings()) { rings = !rings; rang = true; }
   if (rang && $("#timers")) $("#timers").innerHTML = html`${timerRows()}`;
 }, 500);
-async function stayAwake() { if (view.name === "cook" && !wake && document.visibilityState === "visible") try { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => wake = null); if (view.name !== "cook") wake?.release(); } catch { wake = null; } }
+async function stayAwake() { if (N) return N.keepAwake(view.name === "cook"); if (view.name === "cook" && !wake && document.visibilityState === "visible") try { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => wake = null); if (view.name !== "cook") wake?.release(); } catch { wake = null; } }
 
 // ---- settings and first run share these ----
 const chips = (p, opts, multi) => html`<div class="wrap" role="group">${opts.map(([v, t]) => { const on = multi ? S.pref(p).includes(v) : S.pref(p) === v; return html`<button type="button" class="chip" data-act="${multi ? "prefn" : "pref1"}" data-p="${p}" data-v="${v}" data-k="${p}-${v}" aria-pressed="${String(on)}"><span class="on">${icon("check")}</span>${t}</button>`; })}</div>`;
@@ -186,13 +203,13 @@ const secDays = () => html`<div class="field"><label for="wstart">Your week star
 const STEPS = [["The shop", secShop], ["The food", secDiet], ["The kitchen", () => html`${secKitchen()}${secDays()}`], ["The cupboard", secPantry]];
 function welcomeScreen() {
   const i = +view.arg || 0;
-  if (!i) { const rs = [...base.recipes.values()], pick = f => rs.find(r => r.form === f) || rs[0]; return html`<div class="welcome stack-l"><div class="brand"><img src="icons/icon.svg" alt="" width="36" height="36" style="border-radius:9px">Tallypot</div><div class="spread">${["bowl", "plate", "tray"].map(f => art(pick(f)))}</div><div class="stack"><h1 style="font-size:2.25rem">A week of dinners that adds up</h1><p style="font-size:1.125rem">Give Tallypot your budget, your store and your tastes. You get seven dinners and one shopping list, with the total worked out before you leave the house.</p></div><div class="stack"><a class="btn go wide" href="#/welcome/1">Set up my week</a><button class="btn plain wide" data-act="join" data-k="join">Join someone's household</button></div><p class="hint">No account. Your plan stays on this phone unless you share it with your household.</p></div>`; }
+  if (!i) { const rs = [...base.recipes.values()], pick = f => rs.find(r => r.form === f) || rs[0]; return html`<div class="welcome stack-l"><div class="brand"><img src="icons/icon.svg" alt="" width="36" height="36" style="border-radius:9px">Tallypot</div><div class="spread">${["bowl", "plate", "tray"].map(f => art(pick(f)))}</div><div class="stack"><h1 style="font-size:2.25rem">A week of dinners that adds up</h1><p style="font-size:1.125rem">Give Tallypot your budget, your store and your tastes. You get seven dinners and one shopping list, with the total worked out before you leave the house.</p></div><div class="stack"><a class="btn go wide" href="#/welcome/1">Set up my week</a>${!N && html`<button class="btn plain wide" data-act="join" data-k="join">Join someone's household</button>`}</div><p class="hint">${N ? "No account, and no internet needed. Your plan stays on this phone." : "No account. Your plan stays on this phone unless you share it with your household."}</p></div>`; }
   const [t, body] = STEPS[i - 1], last = i === STEPS.length;
   return html`<div class="welcome stack-l"><div class="row"><a class="icon" href="#/welcome/${i - 1}" aria-label="Back">${icon("left")}</a><div class="grow"><p class="small muted">${i} of ${STEPS.length}</p><h1>${t}</h1></div></div>${body()}${view.err && html`<p class="err" role="alert">${view.err}</p>`}<button class="btn go wide" data-act="wnext" data-v="${i}" data-k="wnext">${last ? "Plan my first week" : "Continue"}</button></div>`;
 }
 const syncLine = () => S.sync.error || (S.sync.at ? "Up to date." : "Syncing…");
-let offline = false;
-const offlineLine = () => offline ? "Ready to use without internet." : "Not ready to use without internet yet. Keep the app open for a moment while it downloads.";
+let offline = !!N;
+const offlineLine = () => N ? "Works without internet. Everything Tallypot needs is in the app." : offline ? "Ready to use without internet." : "Not ready to use without internet yet. Keep the app open for a moment while it downloads.";
 function youScreen() {
   const h = S.household();
   return html`<div class="top"><h1>Settings</h1></div><div class="stack-l"><p class="hint">Changes apply to the next dinners you plan. What's already on the week stays put.</p>
@@ -200,6 +217,7 @@ function youScreen() {
   <section class="card stack-l"><h2>Kitchen</h2>${secKitchen()}${secDays()}<div class="stack"><span class="lab">Units</span>${chips("units", [["metric", "Grams"], ["cups", "Cups and spoons"], ["oz", "Ounces"]])}</div></section><section class="card stack-l"><h2>Cupboard</h2>${secPantry()}</section>
   <section class="card stack"><h2>Household</h2>${h ? html`<p>Everyone with this code shares the same plan, list, favourites and settings.</p><p class="big num" style="font:750 1.75rem var(--head)">${h.code}</p><p class="hint" id="syncline">${syncLine()}</p><div id="members">${(view.members || []).map(m => html`<div class="row small">${icon("people")}<span class="grow">${m.device}${m.you && " (this one)"}</span>${!m.you && html`<button class="btn plain" data-act="kick" data-id="${m.id}" data-name="${m.device}" data-k="kick-${m.id}" aria-label="Remove ${m.device}">Remove</button>`}</div>`)}</div><div class="wrap"><button class="btn" data-act="sharecode">${icon("share")}Send the code</button><button class="btn bad" data-act="leave" data-k="leave">Leave household</button></div>`
     : S.server.ok ? html`<p>Plan and shop together. Ticks, swaps and favourites show up on every phone.</p><div class="wrap"><button class="btn go" data-act="newhouse" data-k="newhouse">${icon("people")}Start a household</button><button class="btn" data-act="join" data-k="join">Join with a code</button></div>${S.sync.error && html`<p class="err">${S.sync.error}</p>`}`
+    : N ? html`<p>This app keeps your plan on this phone and doesn't sync with other phones. To move your plan, save a backup and restore it in Tallypot on the other phone. To pass on the shopping list, open List and tap Send or shop.</p>`
     : html`<p>Sharing needs the Tallypot server, and this copy can't reach one. Everything else works without it.</p><button class="btn" data-act="recheck" data-k="recheck">Check again</button>`}</section>
   <section class="card stack"><h2>Your data</h2><p id="offline">${offlineLine()}</p><p class="hint">Saved on this phone. Keep a backup if you'd miss it.</p><div class="wrap"><button class="btn" data-act="backup">Save a backup</button><label class="btn" tabindex="0" data-k="restore">Restore a backup<input class="sr" type="file" accept="application/json,.json" data-ch="restore" tabindex="-1"></label><button class="btn bad" data-act="wipe" data-k="wipe">Erase everything</button></div></section>
   <p class="hint">Prices, calories and macros are estimates worked out from a built-in ingredient table. Tallypot isn't connected to any of the stores it names.</p></div>`;
@@ -226,14 +244,14 @@ function daySheet(title, pick, from) {
 }
 function shopSheet() {
   const s = store(), items = listOf(listWeeks()).groups.flatMap(g => g.items.filter(i => !i.have)), q = i => encodeURIComponent(i.name.replace(/\(.*?\)/g, "").trim());
-  sheet("Send or shop", () => html`<div class="wrap"><button class="btn grow" data-act="copylist" data-k="copylist">${icon("copy")}Copy the list</button>${navigator.share && html`<button class="btn grow" data-act="sharelist" data-k="sharelist">${icon("share")}Send it</button>`}</div>
+  sheet("Send or shop", () => html`<div class="wrap"><button class="btn grow" data-act="copylist" data-k="copylist">${icon("copy")}Copy the list</button>${(N || navigator.share) && html`<button class="btn grow" data-act="sharelist" data-k="sharelist">${icon("share")}Send it</button>`}</div>
     ${s?.search ? html`<h3>Shop online at ${s.name}</h3><p class="hint">Each one opens a search at ${s.name}. Add it to your basket there, come back and carry on. Opening an item ticks it off here.</p><div class="opts">${items.map(i => html`<a class="opt" style="text-decoration:none;color:inherit" target="_blank" rel="noopener noreferrer" href="${s.search.replace("{q}", q(i))}" data-act="opened" data-id="${i.id}" data-k="s-${i.id}"><span class="grow"><span class="nm">${i.name}</span><span class="small muted">${i.packs} × ${i.packLabel}</span></span>${gotIt(listWeeks(), i.id, i.packs) ? html`<span class="tag good">Done</span>` : icon("ext")}</a>`)}</div>` : html`<p class="hint">${s?.name || "This store"} has no online search to link to, so copy or send the list instead.</p>`}`);
 }
 /** Unmatched lines keep the recipe's own amount, so say how many times over it is needed. */
 const times = x => Math.abs((x.scale || 1) - 1) > .01 ? ` (× ${+x.scale.toFixed(2)})` : "";
 const extraKey = x => { let h = 5381; for (const c of x.recipe + "|" + x.text) h = (Math.imul(h, 33) ^ c.charCodeAt(0)) >>> 0; return "extra-" + h.toString(36); };
 const listText = () => { const L = listOf(listWeeks()), x = listWeeks().flatMap(w => [...S.entries(`x.${w}.`)].map(e => e[1].name)); return [...L.groups.map(g => [AISLE[g.aisle], ...g.items.filter(i => !i.have).map(i => `- ${i.name}: ${i.packs} × ${i.packLabel}`)]).filter(a => a.length > 1).map(a => a.join("\n")), ...(L.extras.length || x.length ? ["Other\n" + [...L.extras.map(e => "- " + e.text + times(e)), ...x.map(n => "- " + n)].join("\n")] : []), `Estimated total ${money(L.total)}`].join("\n\n"); };
-async function copy(t) { try { await navigator.clipboard.writeText(t); return true; } catch { const a = document.createElement("textarea"); a.value = t; (document.querySelector("dialog") || document.body).append(a); a.select(); const ok = document.execCommand("copy"); a.remove(); return ok; } }
+async function copy(t) { if (N) return N.copyText(t); try { await navigator.clipboard.writeText(t); return true; } catch { const a = document.createElement("textarea"); a.value = t; (document.querySelector("dialog") || document.body).append(a); a.select(); const ok = document.execCommand("copy"); a.remove(); return ok; } }
 function itemSheet(id) {
   const weeks = listWeeks(), i = listOf(weeks).groups.flatMap(g => g.items).find(x => x.id === id); if (!i) return;
   sheet(i.name, () => html`<p>For ${[...new Set(i.recipes)].join(", ")}.</p><ul class="opts"><li><button class="opt" data-act="have" data-id="${id}">${icon("check")}I already have it</button></li><li><button class="opt" data-act="price" data-id="${id}">${icon("edit")}Correct the price</button></li><li><button class="opt" data-act="always" data-id="${id}">${icon("lock")}I always keep it in</button></li></ul>`);
@@ -246,8 +264,8 @@ function priceSheet(id) {
 let imp = { tab: "link", busy: false, err: "", draft: null };
 function importSheet(tab) {
   if (tab) imp = { tab, busy: false, err: "", draft: null, url: imp.url || "", text: imp.text || "" };
-  const off = !S.server.ok, onClose = () => { imp.req = null; imp.busy = false; }, tabs = [["link", "Link", "link"], ["photo", "Photo", "camera"], ["text", "Paste text", "text"]];
-  sheet("Add your own recipe", () => html`<div class="wrap" role="group" aria-label="Add from">${tabs.map(([v, t, i]) => html`<button class="chip" data-act="itab" data-v="${v}" data-k="it-${v}" aria-pressed="${String(imp.tab === v)}">${icon(i)}${t}</button>`)}</div>
+  const off = !S.server.ok, onClose = () => { imp.req = null; imp.busy = false; }, tabs = N ? [] : [["link", "Link", "link"], ["photo", "Photo", "camera"], ["text", "Paste text", "text"]];
+  sheet("Add your own recipe", () => html`${tabs.length > 0 && html`<div class="wrap" role="group" aria-label="Add from">${tabs.map(([v, t, i]) => html`<button class="chip" data-act="itab" data-v="${v}" data-k="it-${v}" aria-pressed="${String(imp.tab === v)}">${icon(i)}${t}</button>`)}</div>`}${N && imp.url && html`<p class="note">This app can't read web pages. <a href="${imp.url}" target="_blank" rel="noopener noreferrer">Open the page</a>, copy the recipe and paste it in here.</p>`}
     ${imp.tab === "link" ? off ? html`<p class="note">Reading links needs the Tallypot server, and this copy can't reach one. Copy the recipe from the page and paste it in instead.</p>` : html`<form class="stack" data-form="link"><div class="field"><label for="iu">Link to the recipe</label><input id="iu" name="url" type="url" inputmode="url" required value="${imp.url || ""}" placeholder="https://"></div><button class="btn go" ${raw(imp.busy ? "disabled" : "")}>${imp.busy ? "Reading the page…" : "Get the recipe"}</button></form>`
     : imp.tab === "photo" ? !off && S.server.photo ? html`<p class="hint">Works best with one sharp photo of the whole recipe. The photo is sent to Anthropic's Claude to be read.</p><label class="btn go" tabindex="0">${imp.busy ? "Reading the photo…" : "Choose or take a photo"}<input class="sr" type="file" accept="image/*" data-ch="photo" tabindex="-1" ${raw(imp.busy ? "disabled" : "")}></label>` : html`<p class="note">Reading photos isn't switched on for this copy. Your phone can usually copy text out of a photo: do that, then paste it in.</p>`
     : html`<form class="stack" data-form="text"><div class="field"><label for="it">Recipe text</label><span class="hint" id="ith">Title first, then the ingredients one per line, then the method.</span><textarea id="it" name="text" required aria-describedby="ith">${imp.text || ""}</textarea></div><button class="btn go">Read it</button></form>`}
@@ -288,26 +306,26 @@ const A = {
   addto: e => { const n = view.n; daySheet("Add to", d => { const undo = putMeal(d, e.id, n); toast(`On the plan for ${longDay(d)}.`, "Undo", undo); }); }, day: e => { const f = view.pick; closeSheet(() => f(e.d)); },
   fav: e => S.set("f." + e.id, S.get("f." + e.id) ? null : true), fb: e => S.set("g." + e.id, S.get("g." + e.id) === +e.v ? null : +e.v), n: e => { view.n = Math.min(20, Math.max(1, view.n + +e.v)); draw(); },
   delrecipe: e => sure("Delete this recipe?", "It will also come off any week it's planned for.", "Delete recipe", () => { const o = { ["r." + e.id]: null, ["f." + e.id]: null }; for (const [d, m] of S.entries("m.")) if (m.r === e.id) o["m." + d] = null; const undo = S.setMany(o); go("#/recipes"); toast("Recipe deleted.", "Undo", undo); }),
-  tag: e => { filt.tag = e.v; draw(); }, import: () => importSheet("link"), itab: e => { imp.url = $("#iu")?.value ?? imp.url; imp.text = $("#it")?.value ?? imp.text; importSheet(e.v); },
+  tag: e => { filt.tag = e.v; draw(); }, import: () => { if (N) imp.url = ""; importSheet(N ? "text" : "link"); }, itab: e => { imp.url = $("#iu")?.value ?? imp.url; imp.text = $("#it")?.value ?? imp.text; importSheet(e.v); },
   lweek: e => { const s = new Set(listWeeks()); s.has(e.w) ? s.size > 1 && s.delete(e.w) : s.add(e.w); view.weeks = [...s].sort(); draw(); },
   tick: e => { const p = packsNow(e.id), on = gotIt(listWeeks(), e.id, p); forWeeks(w => ({ [`k.${w}.${e.id}`]: on ? null : p })); }, opened: e => { const p = packsNow(e.id); forWeeks(w => ({ [`k.${w}.${e.id}`]: p })); return true; },
   etick: e => { const on = listWeeks().every(w => S.get(`k.${w}.${e.id}`)); forWeeks(w => ({ [`k.${w}.${e.id}`]: on ? null : true })); },
   xtick: e => { const x = S.get(e.key); S.set(e.key, { ...x, done: !x.done }); }, xdel: e => S.set(e.key, null), item: e => itemSheet(e.id), price: e => priceSheet(e.id), unprice: e => { S.set(`c.${S.pref("store")}.${e.id}`, null); closeSheet(); }, shop: shopSheet,
   have: e => { forWeeks(w => ({ [`h.${w}.${e.id}`]: true, [`h.${w}.!${e.id}`]: null })); closeSheet(); }, always: e => { S.set("p.pantry", [...new Set([...S.pref("pantry"), e.id])]); closeSheet(); toast(`${ing(e.id).name} stays off future lists.`); }, need: e => forWeeks(w => ({ [`h.${w}.${e.id}`]: null, [`h.${w}.!${e.id}`]: true })),
-  copylist: async () => { toast(await copy(listText()) ? "List copied." : "Couldn't copy the list here."); }, sharelist: () => navigator.share({ title: "Shopping list", text: listText() }).catch(() => {}),
+  copylist: async () => { toast(await copy(listText()) ? "List copied." : "Couldn't copy the list here."); }, sharelist: () => N ? N.shareText("Shopping list", listText()) : navigator.share({ title: "Shopping list", text: listText() }).catch(() => {}),
   pref1: e => S.set("p." + e.p, e.v), prefn: e => { const s = new Set(S.pref(e.p)); s.has(e.v) ? s.delete(e.v) : s.add(e.v); S.set("p." + e.p, [...s]); }, unpick: e => S.set("p." + e.p, S.pref(e.p).filter(x => x !== e.v)), people: e => S.set("p.people", Math.min(10, Math.max(1, S.pref("people") + +e.v))),
   cookday: e => { const s = new Set(S.pref("cookDays")), v = +e.v; if (s.has(v) && s.size === 1) return toast("Keep at least one cooking day."); s.has(v) ? s.delete(v) : s.add(v); S.set("p.cookDays", [...s].sort()); },
   wnext: e => { const i = +e.v; if (i === 1 && !S.pref("store")) { view.err = "Choose a store to carry on, so prices can be estimated."; return draw(); } if (i === 3 && !S.pref("equipment").length) { view.err = "Pick at least one thing you can cook with."; return draw(); } if (i < STEPS.length) return go("#/welcome/" + (i + 1)); navigator.storage?.persist?.(); history.replaceState(null, "", "#/week"); S.set("p.ready", true); route(); planWeek(thisWeek(), true); openShared(); },
   cstep: e => { view.i = Math.max(0, (view.i || 0) + +e.v); draw(); $(".scrollbox").scrollTop = 0; $("#say")?.focus(); }, "cooking-ings": () => { const r = recipe(view.arg), n = +view.arg3; sheet("Ingredients", () => html`<ul class="ings">${r.ingredients.map(i => html`<li><span class="q num">${E.formatQty(cat, i.id, i.g * n / r.serves, S.pref("units"))}</span><span>${ing(i.id)?.name}</span></li>`)}${(r.extras || []).map(x => html`<li><span class="q muted">as written</span><span>${x}</span></li>`)}</ul>`); },
-  timer: e => { try { audio ||= new AudioContext(); audio.resume(); } catch { audio = null; } timers.push({ id: ++tid, end: Date.now() + e.min * 60000, label: e.label, name: recipe(view.arg).name, rid: view.arg, step: e.step }); draw(); }, tstop: e => { timers = timers.filter(t => t.id !== +e.id); $("#alarm").textContent = ""; draw(); },
-  cooked: e => { if (S.get("m." + e.d)?.r === view.arg) patch(e.d, { cooked: true }); timers = timers.filter(t => t.rid !== view.arg); go("#/week" + (/^\d/.test(e.d) ? "/" + E.weekStartOf(e.d, S.pref("weekStart")) : "")); toast("Enjoy your dinner."); },
+  timer: e => { try { audio ||= new AudioContext(); audio.resume(); } catch { audio = null; } const t = { id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8), end: Date.now() + e.min * 60000, label: e.label, name: recipe(view.arg).name, rid: view.arg, step: e.step }; timers.push(t); keepTimers(); ringAt(t); draw(); }, tstop: e => { dropTimers(t => t.id === e.id); $("#alarm").textContent = ""; draw(); },
+  cooked: e => { if (S.get("m." + e.d)?.r === view.arg) patch(e.d, { cooked: true }); dropTimers(t => t.rid === view.arg); go("#/week" + (/^\d/.test(e.d) ? "/" + E.weekStartOf(e.d, S.pref("weekStart")) : "")); toast("Enjoy your dinner."); },
   newhouse: async () => { if (joining) return; joining = true; try { const c = await S.createHousehold(device()); toast(`Household started. The code is ${c}.`); loadMembers(); } catch (x) { toast(x.message); } finally { joining = false; } }, join: () => S.server.ok ? joinSheet() : S.checkServer().then(ok => ok ? joinSheet() : toast("Joining needs the Tallypot server, and this copy can't reach one.")), recheck: async () => { toast(await S.checkServer() ? "Server found." : "Still can't reach a server."); },
-  sharecode: async () => { const t = `Join my Tallypot household with the code ${S.household().code}`; if (navigator.share) navigator.share({ text: t }).catch(() => {}); else toast(await copy(t) ? "Code copied." : S.household().code); }, leave: () => sure("Leave this household?", "This phone keeps a copy of the plan but stops syncing. If you're the last one in, the shared copy is deleted.", "Leave", async () => { try { await S.leaveHousehold(); toast("You've left the household."); } catch (x) { if (x.status) return toast(x.message); sure("The server can't be reached", "You can still stop syncing on this phone. It stays on the household's list until someone removes it.", "Leave on this phone", () => { S.forgetHousehold(); toast("This phone has stopped syncing."); }); } }),
+  sharecode: async () => { const t = `Join my Tallypot household with the code ${S.household().code}`; if (N) N.shareText("Tallypot household", t); else if (navigator.share) navigator.share({ text: t }).catch(() => {}); else toast(await copy(t) ? "Code copied." : S.household().code); }, leave: () => sure("Leave this household?", "This phone keeps a copy of the plan but stops syncing. If you're the last one in, the shared copy is deleted.", "Leave", async () => { try { await S.leaveHousehold(); toast("You've left the household."); } catch (x) { if (x.status) return toast(x.message); sure("The server can't be reached", "You can still stop syncing on this phone. It stays on the household's list until someone removes it.", "Leave on this phone", () => { S.forgetHousehold(); toast("This phone has stopped syncing."); }); } }),
   kick: e => sure(`Remove ${e.name}?`, "It stops syncing right away and the household gets a new code. That phone keeps a copy of the plan.", "Remove", async () => { try { await S.api("household/remove", { body: { id: e.id } }); await loadMembers(); toast("Removed. The household has a new code."); } catch (x) { toast(x.message); } }),
-  backup: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([S.exportData()], { type: "application/json" })); a.download = `tallypot-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
+  backup: () => { if (N) return void N.saveFile(`tallypot-${today()}.json`, S.exportData()); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([S.exportData()], { type: "application/json" })); a.download = `tallypot-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
   wipe: () => sure("Erase everything?", "Your plans, recipes and settings will be deleted from this phone. There's no undo.", "Erase", async () => { if (S.household()) try { await S.leaveHousehold(); } catch (x) { if (x.status && x.status !== 401) return toast("Couldn't leave the household, so nothing was erased. " + x.message); return sure("The server can't be reached", "You can still erase this phone. It stays on the household's list until someone removes it.", "Erase this phone", eraseHere); } eraseHere(); }),
 };
-function eraseHere() { S.wipe(); location.hash = "#/welcome"; location.reload(); }
+function eraseHere() { dropTimers(() => true); S.wipe(); location.hash = "#/welcome"; location.reload(); }
 /** Save without redrawing, so the button being tapped next isn't replaced under the finger. */
 let quiet = false;
 const quietly = f => { quiet = true; try { f(); } finally { quiet = false; } };
@@ -353,7 +371,7 @@ const realDate = s => { const d = /^\d{4}-\d\d-\d\d$/.test(s) ? new Date(s + "T0
 function route() {
   if (lastHash !== null) scrolls.set(lastHash, scrollY);
   let [name, arg, arg2, arg3] = location.hash.replace(/^#\/?/, "").split("/").map(x => { try { return decodeURIComponent(x); } catch { return undefined; } });
-  if (!S.pref("ready") && name !== "welcome") { name = "welcome"; arg = undefined; } else if (S.pref("ready") && name === "welcome") { name = "week"; arg = undefined; }
+  if (!S.pref("ready") && name !== "welcome") { name = "welcome"; arg = undefined; } else if (S.pref("ready") && name === "welcome") { if (lastHash !== null) return history.back(); name = "week"; arg = undefined; }
   if (!SCREENS[name]) name = "week"; if ((name === "week" || name === "list") && arg) arg = realDate(arg) ? E.weekStartOf(arg, S.pref("weekStart")) : undefined;
   staleToast(); const first = lastHash === null; drawnOn = today(); view = { name, arg, arg2, arg3 }; lastHash = location.hash; app.innerHTML = ""; draw();
   document.title = `${name === "recipe" ? recipe(arg)?.name || "Recipe" : TITLES[name]} – Tallypot`; scrollTo(0, name === "recipe" || name === "cook" ? 0 : scrolls.get(location.hash) || 0); if (!first) app.focus({ preventScroll: true });
@@ -366,9 +384,12 @@ addEventListener("popstate", () => { popping = popped(); }); addEventListener("h
 
 let waiting = "";
 /** A recipe sent here from another app's Share menu; kept until setup is done. */
-function openShared() { if (!waiting) return; const u = waiting.match(/https?:\/\/\S+/)?.[0]; imp.url = u || ""; imp.text = u ? "" : waiting; waiting = ""; importSheet(u ? "link" : "text"); if (u && S.server.ok) fetchDraft("import/link", { url: u }, 30000); }
+function openShared() {
+  if (!waiting) return;
+  if (N) { const m = waiting.match(/https?:\/\/\S+/), rest = waiting.replace(/https?:\/\/\S+/g, "").trim(); imp.url = m?.[0] || ""; imp.text = !m || rest.split("\n").length > 2 ? rest : ""; if (imp.text) imp.url = ""; waiting = ""; return importSheet("text"); }
+  const u = waiting.match(/https?:\/\/\S+/)?.[0]; imp.url = u || ""; imp.text = u ? "" : waiting; waiting = ""; importSheet(u ? "link" : "text"); if (u && S.server.ok) fetchDraft("import/link", { url: u }, 30000); }
 async function loadCatalog(tries = 3) {
-  try { const res = await fetch("data/catalog.json", { signal: AbortSignal.timeout(12000) }); if (!res.ok) throw new Error("catalog " + res.status); return await res.json(); }
+  try { const res = await fetch("data/catalog.json", { signal: S.limit(12000) }); if (!res.ok) throw new Error("catalog " + res.status); return await res.json(); }
   catch (e) { if (tries <= 1) throw e; await new Promise(r => setTimeout(r, 600)); return loadCatalog(tries - 1); }
 }
 async function start() {
@@ -378,11 +399,14 @@ async function start() {
   S.onChange(why => { refresh(); if (S.storageFull()) toast("This phone's storage is full, so the last change may not be kept."); if (quiet) return; if (why === "sync") { if (view.name !== "you") return; const now = syncLine() + !!S.household(); if (now === lastSync) return; lastSync = now; const el = $("#syncline"); if (el && S.household()) return void (el.textContent = syncLine()); } draw(); });
   addEventListener("storage", e => { if (e.key === null || e.key === "tallypot.v1" || e.key === "tallypot.household") { S.load(); refresh(); draw(); } });
   const q = new URLSearchParams(location.search), shared = [q.get("share_url"), q.get("share_text")].filter(Boolean).join("\n"); if (shared) history.replaceState(null, "", location.pathname + "#/recipes");
-  route(); await S.checkServer(); S.startPolling();
-  waiting = shared; if (S.pref("ready")) openShared();
+  loadTimers(); route(); await S.checkServer(); S.startPolling();
+  waiting = shared || N?.takeShared() || ""; if (S.pref("ready")) openShared();
+  addEventListener("tallypot-native", e => { if (e.detail?.type === "shared") takeShared(); });
 }
-start().catch(e => { console.error(e); app.innerHTML = html`<div class="top"><h1>Tallypot couldn't start</h1></div><p>Check your connection, then reload the page.</p>`; });
-if ("serviceWorker" in navigator && isSecureContext) {
+function takeShared() { waiting = N.takeShared() || waiting; if (S.pref("ready")) openShared(); }
+if (N) addEventListener("tallypot-native", e => { const { type, ok } = e.detail || {}; if (type === "saved" && typeof ok === "boolean") toast(ok ? "Backup saved." : "Couldn't save the backup. Try again, or choose another place."); });
+start().catch(e => { console.error(e); app.innerHTML = html`<div class="top"><h1>Tallypot couldn't start</h1></div><p>${N ? "Close Tallypot and open it again." : "Check your connection, then reload the page."}</p>`; });
+if (!N && "serviceWorker" in navigator && isSecureContext) {
   navigator.serviceWorker.register("sw.js").catch(e => console.warn("offline mode unavailable", e));
   navigator.serviceWorker.ready.then(() => { offline = true; const el = $("#offline"); if (el) el.textContent = offlineLine(); });
 }

@@ -289,7 +289,7 @@ function readUnit(s) {
   let m = t.match(/^(?:fl\.?|fluid)\s*(?:oz|ounces?)\b\.?/);
   if (m) return { kind: 'ml', v: 29.57, word: 'floz', rest: t.slice(m[0].length) };
   m = t.match(/^([a-z]+)\b\.?/);
-  const u = m && Object.hasOwn(UNITS, m[1]) ? UNITS[m[1]] : null;
+  const u = m && Object.prototype.hasOwnProperty.call(UNITS, m[1]) ? UNITS[m[1]] : null;
   return u ? { kind: u[0], v: u[1], word: u[2], rest: t.slice(m[0].length) } : null;
 }
 // "400g", "14.5 oz", "about 6 oz each" -> grams or ml. Used for sizes in brackets and remarks; must be the whole text.
@@ -579,7 +579,7 @@ function parseLine(cat, line) {
         const rest = ` ${more.rest}`.split(CUT)[0].trim(), egg = look.id === 'egg' && /^(?:egg )?(?:yolk|white)s?$/.test(rest);
         const same = egg || !rest || (lookup(ix, rest) || {}).id === look.id;
         if (same && added) { const g = egg ? more.n * 50 : gramsOf(cat, look.id, more, look); if (g) plus += g; } else if (!same && more.kind !== 'cm' && !COUNT_REMARK.test(rest)
-          && !tokens(rest).every((t) => NEUTRAL.has(t) || PREP.has(t) || Object.hasOwn(UNITS, t))) return fail;
+          && !tokens(rest).every((t) => NEUTRAL.has(t) || PREP.has(t) || Object.prototype.hasOwnProperty.call(UNITS, t))) return fail;
       }
       const only = tokens(text);
       if (only.length === 1 && !lookup(ix, `${text} ${phrase}`) && !lookup(ix, text) && !/(?:ed|ly|ing)$/.test(text) && !ONE_WORD_OK.has(only[0]) && !STATE[only[0]] && more.n === null) return fail; // "sugar, brown"

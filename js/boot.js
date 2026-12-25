@@ -8,7 +8,7 @@
     try { tried = sessionStorage.getItem(KEY) === "1"; sessionStorage.setItem(KEY, "1"); } catch (e) { /* no automatic retry then */ }
     if (!tried) return location.reload();
     var p = document.getElementById("loading"), b = document.createElement("button");
-    p.textContent = "Tallypot is having trouble loading. Check your connection. ";
+    p.textContent = window.TallypotAndroid ? "Tallypot is having trouble loading. Update Android System WebView in the Play Store, then open Tallypot again. " : "Tallypot is having trouble loading. Check your connection. ";
     b.className = "btn"; b.type = "button"; b.textContent = "Try again"; b.onclick = function () { location.reload(); };
     p.appendChild(b);
   }
