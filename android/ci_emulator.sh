@@ -45,6 +45,14 @@ for ((i = 0; i < 300; i++)); do
   sleep 2
 done
 [ "$i" -lt 300 ] || { echo "The emulator did not start in time" >&2; tail -n 30 "$out/emulator.txt"; exit 1; }
-sleep 20    # let the first-start work settle
+# Just after the first start, Google Play services updates and restarts itself, and Android then closes every app that shows
+# web pages, because they borrow fonts from it. Wait until it has kept running for a minute and a half.
+sleep 20; was=""; same=0
+for ((i = 0; i < 40 && same < 9; i++)); do
+  now=$(adb shell pidof com.google.android.gms.persistent 2>/dev/null | tr -d '\r' || true)
+  if [ "$now" = "$was" ]; then same=$((same + 1)); else same=0; was=$now; fi
+  sleep 10
+done
+echo "Play services settled after $((i * 10 + 20))s"
 adb shell date
 python3 "$here/emulator_test.py" "$apk" --out "$out/screens" "$@"
