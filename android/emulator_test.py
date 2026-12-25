@@ -87,7 +87,7 @@ def dump(tries=6):
 
 # The words above (or, for the search box, on) each field. Some WebViews don't pass a field's id on to uiautomator.
 FIELDS = {"sstore": "Where do you shop\\?", "wstart": "Your week starts on", "pr": r".+, .+ of .+, at .+", "nf-kcal": "Calorie target per serving",
-          "q": None, "it": "Recipe text", "rn": "Name"}
+          "q": None, "it": None, "rn": None}
 
 
 def field(nodes, id):
@@ -197,6 +197,18 @@ def everything(pattern):
         last = now
         swipe()
     raise Fail("the page never stopped scrolling")
+
+
+def ticked(n):
+    """uiautomator reports no toggle on a web page as checked, so look for the green box at the start of the row."""
+    w, h, raw = size()
+    skip = len(raw) - w * h * 4
+    for x in range(n.x1 + 20, n.x1 + 110, 3):
+        i = skip + (n.y * w + x) * 4
+        red, green, blue = raw[i:i + 3]
+        if green > red + 40 and green > blue + 20:
+            return True
+    return False
 
 
 def shot(name):
@@ -340,11 +352,14 @@ def t_list():
     done, n = map(int, re.findall(r"\d+", basket())[:2])
     need(done == 0 and n > 5, f"unexpected list: {done} of {n}")
     item = find(r".+ × .+")
+    need(not ticked(item), "the first item already looks ticked")
     tap(item)
     relaunch(); tab("List", "Shopping list")
     need(basket() == f"1 of {n} in the basket", f"the tick was lost: {basket()}")
     box = find(re.escape(item.label))
-    need(box.cls != "CheckBox" or box.checked, "the ticked item shows as not ticked")
+    need(ticked(box), "the ticked item shows as not ticked")
+    others = [n for n in match(dump(), r".+ × .+") if n.label != box.label and box.y2 <= n.y1 + 9 and n.y2 < size()[1] * 0.85]
+    need(others and not any(map(ticked, others)), "another item shows as ticked")
 
 
 def t_copy_share():
@@ -505,6 +520,7 @@ def t_timer_stopped():
     stop(); time.sleep(1); need(not alarms(), "a force stop should have dropped the alarm")
     launch(); until(alarms, 40, "the timer was not set again when the app opened")
     until(notices, 80, "the timer did not ring after the app was stopped and reopened")
+    tap(wait("Dismiss timer for .+")); gone(".*time's up.*")
 
 
 def t_timer_closed():
@@ -605,7 +621,7 @@ def t_rotate():
         tab("List", "Shopping list"); find(r"\d+ of \d+ in the basket")
     finally:
         sh("settings put system user_rotation 0"); time.sleep(4)
-    wait("Shopping list", secs=30)
+    wait("Shopping list – Tallypot", secs=30); find(r"\d+ of \d+ in the basket")
 
 
 def t_old():
