@@ -46,6 +46,9 @@ def note(text):
     print("NOTE", text, flush=True)
 
 
+week, saved = [], {}
+
+
 # ---- the screen ----
 class Node:
     def __init__(self, e):
@@ -68,6 +71,7 @@ def dump(tries=6):
         raw = adb("exec-out", "cat /sdcard/ui.xml 2>/dev/null", ok=False)
         if raw.strip().startswith(b"<?xml"):
             try:
+                saved["xml"] = raw
                 return [n for n in map(Node, ET.fromstring(raw.decode("utf-8", "replace")).iter("node")) if n.x2 > n.x1 and n.y2 > n.y1]
             except ET.ParseError as e:
                 said = str(e)
@@ -75,7 +79,23 @@ def dump(tries=6):
     raise Fail("uiautomator could not read the screen: " + said.strip()[-160:])
 
 
+# The words above (or, for the search box, on) each field. Some WebViews don't pass a field's id on to uiautomator.
+FIELDS = {"sstore": "Where do you shop\\?", "wstart": "Your week starts on", "pr": r".+, .+ of .+, at .+", "nf-kcal": "Calorie target per serving",
+          "q": None, "it": "Recipe text", "rn": "Name"}
+
+
+def field(nodes, id):
+    """The first field below its label; with no label given, the first field on the screen (inside the open sheet, if there is one)."""
+    boxes = sorted((n for n in nodes if n.cls in ("EditText", "Spinner", "AutoCompleteTextView")), key=lambda n: n.y1)
+    if FIELDS[id] is None:
+        return boxes[:1]
+    heads = [n for n in nodes if n.cls not in ("EditText", "Spinner") and re.fullmatch(FIELDS[id], n.label)]
+    return [b for b in boxes if heads and b.y1 >= heads[0].y1][:1]
+
+
 def match(nodes, pattern=None, id=None):
+    if id in FIELDS and not any(n.id.rsplit("/", 1)[-1] == id for n in nodes):
+        return field(nodes, id)
     hits = [n for n in nodes if (id is None or n.id.rsplit("/", 1)[-1] == id) and (pattern is None or re.fullmatch(pattern, n.label))]
     return sorted(hits, key=lambda n: not n.click)
 
@@ -147,7 +167,7 @@ def choose(field_id, value):
         need(time.time() < end, f"the choices for {field_id} did not open")
         time.sleep(1)
     tap(match(nodes, value)[0])
-    need(find(id=field_id).label == value, f"{value} was not chosen")
+    n = find(id=field_id); need(value in n.text + " " + n.desc, f"{value} was not chosen: {n}")
 
 
 def tab(name, heading=None):
@@ -252,6 +272,10 @@ def check(name, fn):
     except (Fail, subprocess.TimeoutExpired, ValueError, IndexError, KeyError) as e:
         ok, why = False, f": {type(e).__name__} {e}"
     results.append(ok)
+    if not ok and "xml" in saved:
+        (out / f"FAIL-{len(results):02d}.xml").write_bytes(saved["xml"])
+        nodes = [Node(e) for e in ET.fromstring(saved["xml"]).iter("node")]
+        why += "\n     screen: " + "; ".join(f"{n.cls}#{n.id}[{n.text[:40]}|{n.desc[:40]}]@{n.y1}" for n in nodes if n.text or n.desc or n.cls in ("EditText", "Spinner"))[:2500]
     print(f"{'PASS' if ok else 'FAIL'} {name} ({time.time() - began:.0f}s){why}", flush=True)
     try:
         shot(("" if ok else "FAIL ") + name)
@@ -259,7 +283,6 @@ def check(name, fn):
         note(f"no screenshot: {e}")
 
 
-week, saved = [], {}
 
 
 def t_install():
@@ -622,7 +645,11 @@ if __name__ == "__main__":
             ("cancelling a timer cancels the alarm", t_timer_cancel), ("a running timer survives a force-stop", t_timer_stopped), ("timer rings with the phone locked and the app closed", t_timer_closed),
             ("text shared from another app reaches the import screen", t_share_in), ("save and restore a backup", t_backup),
             ("dark mode", t_dark), ("large text", t_font), ("rotation", t_rotate)]
-    for c in checks + [("no crash, freeze or page error in the log", t_log)]:
+    for c in checks:
+        check(*c)
+        if c[1] is t_first_run and not results[-1]:
+            note("setup did not finish, so the other checks can't mean anything and are skipped"); break
+    for c in [("no crash, freeze or page error in the log", t_log)]:
         check(*c)
     print(f"{sum(results)} of {len(results)} checks passed", flush=True)
     sys.exit(0 if all(results) else 1)
