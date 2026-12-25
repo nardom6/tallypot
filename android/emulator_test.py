@@ -149,7 +149,7 @@ def find(pattern=None, id=None):
         for _ in range(25):
             nodes = dump()
             tabs = [n for n in match(nodes, "List") if n.y > h * 0.6]
-            floor = (tabs[0].y1 if tabs else h * 0.95) - 80 * dp      # 80: a message may be sitting there
+            floor = tabs[0].y1 - 80 * dp if tabs else h * 0.97       # 80: a message may be sitting above the tabs
             for n in match(nodes, pattern, id):
                 if h * 0.12 < n.y < floor:
                     return n
@@ -520,7 +520,9 @@ def t_timer_stopped():
     stop(); time.sleep(1); need(not alarms(), "a force stop should have dropped the alarm")
     launch(); until(alarms, 40, "the timer was not set again when the app opened")
     until(notices, 80, "the timer did not ring after the app was stopped and reopened")
+    open_dish(); tap(find("Start cooking"))     # timers are listed in cook mode, also after another restart
     tap(wait("Dismiss timer for .+")); gone(".*time's up.*")
+    until(lambda: not notices(), 10, "the notification stayed after Dismiss")
 
 
 def t_timer_closed():
@@ -560,7 +562,7 @@ def t_share_in():
         box = wait(id="it")
         need(f"Lemon {state} rice" in box.label and "olive oil" in box.label, f"the shared text is missing ({state}): {box}")
         shot("shared " + state)
-        tap(find("Read it")); wait("Check the recipe")
+        tap(wait("Read it")); wait("Check the recipe")
         need(wait(id="rn").value == f"Lemon {state} rice", "the recipe name was not read")
     tap(find("Save recipe")); wait("Lemon warm rice", secs=15)
     relaunch(); need(not match(dump(), "Add your own recipe"), "the old shared text came back")
@@ -574,7 +576,9 @@ def t_backup():
     name = sh("ls /sdcard/Download").split(); name = [n for n in name if re.fullmatch(r"tallypot-[\d-]+\.json", n)]
     need(len(name) == 1, "no backup in Downloads")
     text = adb("exec-out", f"cat /sdcard/Download/{name[0]}").decode("utf-8")
-    need("Lemon warm rice" in text and json.loads(text), "the backup is not complete")
+    held = json.loads(text)
+    need(held.get("app") == "tallypot" and len(held["entries"]) > 10, "the backup is not complete")
+    need("Lemon warm rice" in text, "the saved recipe is missing from the backup")
     tap(find("Save a backup")); wait("(?i)save", secs=30)
     for _ in range(3):
         if not resumed():
