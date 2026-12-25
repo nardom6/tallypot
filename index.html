@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tallypot – dinners that fit the budget</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Plan a week of dinners to a budget and get one shopping list, sorted by aisle.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta name="theme-color" content="#1D3FBB">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/boot.js"></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body class="nonav">
+<nav id="nav" aria-label="Main"></nav>
+<main id="app" tabindex="-1"><p id="loading" style="padding:40px 0">Laying the table…</p></main>
+<div id="layer"></div>
+<div id="toast" hidden></div>
+<div id="live" class="sr" role="status" aria-live="polite"></div>
+<div id="alarm" class="sr" role="alert"></div>
+<noscript>Tallypot needs JavaScript to plan your week.</noscript>
+</body>
+</html>
