@@ -1,0 +1,42 @@
+name: Check the published app
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag
+        required: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      # The public fingerprint of the app's own key. An update signed with any other key would not install.
+      CERT_SHA256: f42302ef57c79cc7aeeeb3a021f143f4d6d4baa70709e5c375e8a6d57f4a00ce
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Download the published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$RUNNER_TEMP/apk"
+          ls -l "$RUNNER_TEMP/apk"
+          test "$(find "$RUNNER_TEMP/apk" -name '*.apk' | wc -l)" = 1
+          mv "$RUNNER_TEMP"/apk/*.apk "$RUNNER_TEMP/tallypot.apk"
+          sha256sum "$RUNNER_TEMP/tallypot.apk"
+      - name: Check the signature with our own tool
+        run: |
+          python3 tools/sign_apk.py verify "$RUNNER_TEMP/tallypot.apk" | tee "$RUNNER_TEMP/cert.txt"
+          grep -qi "$CERT_SHA256" "$RUNNER_TEMP/cert.txt"
+      - name: Check the APK and test it
+        run: bash android/ci_emulator.sh "$RUNNER_TEMP/tallypot.apk" 35 google_apis "$RUNNER_TEMP/results"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-results
+          path: ${{ runner.temp }}/results

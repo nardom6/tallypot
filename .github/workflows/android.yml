@@ -1,0 +1,69 @@
+name: Android app
+on:
+  push:
+    paths: [android/**, .github/**, tools/sign_apk.py, index.html, js/**, css/**, data/**, fonts/**, icons/**, sw.js, manifest.webmanifest]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  VERSION_CODE: "1"
+  VERSION_NAME: "1.0.0"
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Use Java 17
+        run: echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Android 35 platform
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" </dev/null'
+      - name: Build
+        run: |
+          bash android/build.sh . "$RUNNER_TEMP/out" "$VERSION_CODE" "$VERSION_NAME"
+          sha256sum "$RUNNER_TEMP/out/tallypot-unsigned.apk"
+      - name: Signer tests
+        run: |
+          if [ -f tests/test_sign_apk.py ]; then python3 tests/test_sign_apk.py; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tallypot-unsigned
+          path: ${{ runner.temp }}/out/tallypot-unsigned.apk
+          if-no-files-found: error
+
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 35, image: google_apis, mode: "" }
+          - { api: 34, image: google_apis, mode: "" }
+          # The oldest supported Android. Its built-in WebView is too old, so the app has to say so.
+          - { api: 26, image: default, mode: "--old-webview" }
+    name: Test on API ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with:
+          name: tallypot-unsigned
+          path: ${{ runner.temp }}/apk
+      - name: Sign a copy with a throwaway key
+        run: |
+          python3 tools/sign_apk.py newkey "$RUNNER_TEMP/key"
+          python3 tools/sign_apk.py sign "$RUNNER_TEMP/key" "$RUNNER_TEMP/apk/tallypot-unsigned.apk" "$RUNNER_TEMP/tallypot.apk"
+          rm -r "$RUNNER_TEMP/key"
+      - name: Check the APK and test it
+        run: bash android/ci_emulator.sh "$RUNNER_TEMP/tallypot.apk" ${{ matrix.api }} ${{ matrix.image }} "$RUNNER_TEMP/results" ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-api-${{ matrix.api }}
+          path: ${{ runner.temp }}/results
