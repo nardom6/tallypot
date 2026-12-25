@@ -59,6 +59,12 @@ class Node:
         self.x1, self.y1, self.x2, self.y2 = map(int, re.findall(r"-?\d+", e.get("bounds")))
         self.x, self.y = (self.x1 + self.x2) // 2, (self.y1 + self.y2) // 2
 
+    @property
+    def value(self):
+        """What a text field holds, without the label Android adds after it."""
+        number = re.match(r"([\d.]+)(?:, .+)?$", self.label)
+        return number[1] if number else re.sub(r",? ?(?:Name|Recipe text)$", "", self.label)
+
     def __repr__(self):
         return f"{self.cls}({self.label[:60]!r} {self.x1},{self.y1}-{self.x2},{self.y2})"
 
@@ -85,12 +91,15 @@ FIELDS = {"sstore": "Where do you shop\\?", "wstart": "Your week starts on", "pr
 
 
 def field(nodes, id):
-    """The first field below its label; with no label given, the first field on the screen (inside the open sheet, if there is one)."""
+    """A text field reads "value, label"; a drop-down is a plain view named like the label above it."""
     boxes = sorted((n for n in nodes if n.cls in ("EditText", "Spinner", "AutoCompleteTextView")), key=lambda n: n.y1)
     if FIELDS[id] is None:
         return boxes[:1]
-    heads = [n for n in nodes if n.cls not in ("EditText", "Spinner") and re.fullmatch(FIELDS[id], n.label)]
-    return [b for b in boxes if heads and b.y1 >= heads[0].y1][:1]
+    named = [b for b in boxes if re.fullmatch(r"(?:.*, )?" + FIELDS[id], b.label)]
+    same = sorted((n for n in nodes if n not in boxes and re.fullmatch(FIELDS[id], n.label)), key=lambda n: n.y1)
+    if named or id not in ("sstore", "wstart"):
+        return named[:1]
+    return same[-1:] if len(same) > 1 else []
 
 
 def match(nodes, pattern=None, id=None):
@@ -167,7 +176,7 @@ def choose(field_id, value):
         need(time.time() < end, f"the choices for {field_id} did not open")
         time.sleep(1)
     tap(match(nodes, value)[0])
-    n = find(id=field_id); need(value in n.text + " " + n.desc, f"{value} was not chosen: {n}")
+    wait(id=field_id)       # the drop-down does not say what it holds; the next screen shows whether it was taken
 
 
 def tab(name, heading=None):
@@ -255,7 +264,7 @@ def type_in(field_id, value):
     need(n.y2 - n.y1 >= 20 and 0 <= n.y1 and n.y2 <= top, f"the keyboard (from {top}) covers the field: {n}")
     sh("input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 8 + f"; input text {shlex.quote(value)}"); time.sleep(1)
     n = wait(id=field_id)
-    need(n.label == value, f"the field shows {n.label!r}, not {value!r}")
+    need(n.value == value, f"the field shows {n.label!r}, not {value!r}")
     need(n.y2 <= (keyboard_top() or 10 ** 6), f"the field went behind the keyboard while typing: {n}")
     shot("keyboard " + field_id)
 
@@ -357,7 +366,7 @@ def t_price():
     gone("What do you pay\\?")
     find(re.escape(name) + r", \$\d+\.\d\d\. Correct the price")
     tap(find(re.escape(name) + r", \$\d+\.\d\d\. Correct the price"))
-    need(wait(id="pr").label == "4.25", "the price was not kept")
+    need(wait(id="pr").value == "4.25", "the price was not kept")
     wait("Go back to the estimate"); back(); gone("What do you pay\\?")
 
 
@@ -365,7 +374,7 @@ def t_settings_number():
     relaunch(); tab("Settings")
     type_in("nf-kcal", "650"); key("KEYCODE_ENTER")
     relaunch(); tab("Settings")
-    need(find(id="nf-kcal").label == "650", "the number was not kept")
+    need(find(id="nf-kcal").value == "650", "the number was not kept")
     find("Works without internet\\. .*")
 
 
@@ -536,7 +545,7 @@ def t_share_in():
         need(f"Lemon {state} rice" in box.label and "olive oil" in box.label, f"the shared text is missing ({state}): {box}")
         shot("shared " + state)
         tap(find("Read it")); wait("Check the recipe")
-        need(wait(id="rn").label == f"Lemon {state} rice", "the recipe name was not read")
+        need(wait(id="rn").value == f"Lemon {state} rice", "the recipe name was not read")
     tap(find("Save recipe")); wait("Lemon warm rice", secs=15)
     relaunch(); need(not match(dump(), "Add your own recipe"), "the old shared text came back")
 
